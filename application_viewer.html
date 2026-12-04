@@ -1,0 +1,1279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Application Viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  :root {
+    --bg: #f4f3ef; --panel: #ffffff; --ink: #1d1d1b; --muted: #77756f;
+    --line: #e2e0da; --accent: #b31b1b; --chip: #eeece6;
+    --auto: #c6efd2;        /* key passages (auto): green, same family as ratings */
+    --mine: #fde68a;        /* reviewer highlights: yellow */
+    --sel: #e7e5df;         /* anything selected / active: grey */
+    --sel-strong: #5f5d57;
+    --lw: 260px; --rw: 290px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         color: var(--ink); background: var(--bg); display: grid;
+         grid-template-rows: auto auto minmax(0, 1fr); grid-template-columns: var(--lw) minmax(0, 1fr) var(--rw); }
+  body.no-left { --lw: 0px; }
+  body.no-right { --rw: 0px; }
+  body.no-left aside, body.no-right #review { display: none; }
+  aside { grid-column: 1; grid-row: 3; } #center { grid-column: 2; grid-row: 3; } #review { grid-column: 3; grid-row: 3; }
+
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); border-radius: 6px;
+           padding: 4px 9px; cursor: pointer; color: var(--ink); }
+  button:hover:not(:disabled) { border-color: var(--ink); }
+  button:disabled { opacity: .35; cursor: default; }
+  kbd { font: 11px ui-monospace, Menlo, monospace; background: var(--chip); border: 1px solid var(--line);
+        border-radius: 4px; padding: 0 5px; }
+  .count { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .spacer { flex: 1; }
+  .note { color: var(--muted); font-size: 11px; margin: 4px 6px; }
+
+  /* ---- row 1: applicants ---- */
+  #appbar { grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; gap: 10px;
+            padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  #app-name { font-weight: 700; font-size: 14px; max-width: 420px; display: flex; align-items: center; gap: 6px;
+              border-color: transparent; padding: 4px 8px; }
+  #app-name span.n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #app-name .caret { color: var(--muted); font-size: 10px; }
+  #app-name.done .n::after { content: "  ✓ done"; color: var(--sel-strong); font-size: 11px; font-weight: 600; white-space: pre; }
+  label.toggle { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; cursor: pointer; user-select: none; }
+  label.toggle input { accent-color: var(--sel-strong); }
+  #save-status { font-size: 12px; color: var(--muted); }
+  #save-status.dirty { color: var(--accent); }
+  #save-btn { display: none; }
+  #save-btn.show { display: inline-block; border-color: var(--accent); color: var(--accent); }
+
+  /* ---- side panels ---- */
+  aside, #review { background: var(--panel); overflow-y: auto; padding: 12px 10px; min-height: 0; }
+  aside { border-right: 1px solid var(--line); }
+  #review { border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 4px 6px 6px; font-weight: 600; }
+  .sec { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0;
+         padding: 6px 6px; border-radius: 6px; background: none; }
+  .sec:hover { background: var(--chip); }
+  .sec.active { background: var(--sel); }
+  .sec .key { font: 11px ui-monospace, Menlo, monospace; background: var(--chip); border: 1px solid var(--line);
+              border-radius: 4px; padding: 0 5px; min-width: 20px; text-align: center; }
+  .sec .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sec .pages { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .sec.missing { opacity: .4; pointer-events: none; }
+
+  #bio { margin: 0 0 14px; }
+  #bio:empty { display: none; }
+  #bio dl { margin: 0 6px; display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 12px; }
+  #bio dt { color: var(--muted); font-size: 11px; padding-top: 1px; }
+  #bio dd { margin: 0; }
+  #bio dd .yrs { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #bio .empty { color: var(--muted); }
+  .pick .file { color: var(--muted); font-size: 11px; margin-left: 6px; }
+  table.ratings { width: 100%; border-collapse: collapse; margin: 2px 0 10px; font-size: 12px; }
+  table.ratings th { font-weight: 600; color: var(--muted); font-size: 10px; text-transform: uppercase; padding: 3px 2px; text-align: center; }
+  table.ratings th:first-child, table.ratings td:first-child { text-align: left; padding-left: 6px; }
+  table.ratings td { padding: 3px 2px; text-align: center; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  table.ratings td.writer { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .r2 { color: #fff; background: #1f6f43; border-radius: 3px; padding: 0 3px; }
+  .r5 { background: #cfe8d6; border-radius: 3px; padding: 0 3px; }
+  .r10 { background: #e8f4ec; border-radius: 3px; padding: 0 3px; }
+  .rlow { background: var(--chip); border-radius: 3px; padding: 0 3px; }
+
+  #psg-panel { margin-top: 16px; }
+  #psg-panel summary { list-style: none; cursor: pointer; border-radius: 6px; }
+  #psg-panel summary::-webkit-details-marker { display: none; }
+  #psg-panel summary:hover { background: var(--chip); }
+  #psg-panel summary h3 { display: flex; align-items: center; gap: 4px; margin: 4px 0; padding: 4px 6px; }
+  #psg-panel summary h3::before { content: "▸"; font-size: 10px; width: 10px; transition: transform .15s; }
+  #psg-panel[open] summary h3::before { transform: rotate(90deg); }
+  #psg-count, #mine-count { font-weight: 400; }
+  #hl-state { color: var(--muted); font-size: 11px; margin: -4px 0 4px 20px; padding-bottom: 2px; }
+  #hl-state:empty { display: none; }
+  .psg { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 6px; border-radius: 6px; position: relative; }
+  .psg:hover { background: var(--chip); }
+  .psg.active { background: var(--sel); }
+  .psg .pg { color: var(--muted); font-size: 11px; }
+  .psg .pg::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px;
+                     background: var(--auto); margin-right: 5px; vertical-align: 0; }
+  .mine .psg .pg::before { background: var(--mine); }
+  .psg .txt { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+              margin-top: 3px; font-size: 12px; color: var(--ink); }
+  .psg-group { font-size: 11px; font-weight: 600; margin: 8px 6px 2px; color: var(--ink); }
+  .psg .del { position: absolute; right: 4px; top: 3px; border: 0; background: none; color: var(--muted);
+              font-size: 14px; padding: 0 5px; visibility: hidden; }
+  .psg:hover .del { visibility: visible; }
+  .psg .del:hover { color: var(--accent); }
+
+  .done-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line);
+              border-radius: 8px; cursor: pointer; user-select: none; font-weight: 600; }
+  .done-row input { width: 16px; height: 16px; accent-color: var(--sel-strong); }
+  .done-row.checked { background: var(--sel); border-color: #cfccc4; color: var(--sel-strong); }
+  .done-row .hint { margin-left: auto; font-weight: 400; color: var(--muted); font-size: 11px; }
+  #notes { width: 100%; min-height: 180px; resize: vertical; font: 13px/1.45 inherit; font-family: inherit;
+           padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fffdf8; color: var(--ink); }
+  #notes:focus { outline: 2px solid var(--sel); border-color: var(--sel-strong); }
+
+  /* ---- center: row 2 toolbar + page ---- */
+  #center { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  #toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel);
+             border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  #toolbar .grp { display: flex; align-items: center; gap: 4px; }
+  #toolbar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 2px; }
+  #current-section { color: var(--ink); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
+  #zoom-label { min-width: 44px; text-align: center; }
+  .icon { padding: 4px 7px; }
+  .panel-btn.off { color: var(--muted); background: var(--chip); }
+  #search { width: 150px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+  #search:focus { outline: 2px solid var(--sel); border-color: var(--sel-strong); }
+  #search-count { font-size: 11px; min-width: 54px; }
+
+  main { flex: 1; overflow: auto; padding: 16px; position: relative; min-height: 0; }
+  #pagewrap { position: relative; margin: 0 auto; transform-origin: 0 0; }
+  canvas { display: block; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.12), 0 6px 24px rgba(0,0,0,.06); }
+  .layer { position: absolute; inset: 0; pointer-events: none; }   /* no z-index: keeps multiply blending with the page */
+  #hlwrap { mix-blend-mode: multiply; }   /* the whole group tints the page; inside it yellow covers green */
+  #hl.hidden { display: none; }
+  .hlbox { position: absolute; border-radius: 2px; background: var(--auto); }
+  .hlbox.mine { background: var(--mine); }
+  .hlbox.hit { background: rgba(95, 93, 87, .22); }
+  .hlbox.hit.cur { background: rgba(95, 93, 87, .45); }
+  .hlbox.flash { animation: flash 1.2s ease-out 1; }
+  @keyframes flash { 0% { box-shadow: 0 0 0 4px rgba(95,93,87,.55); } 100% { box-shadow: 0 0 0 0 rgba(95,93,87,0); } }
+
+  /* pdf.js text layer (from pdf_viewer.css 3.11, made fully transparent) */
+  .textLayer { position: absolute; text-align: initial; inset: 0; overflow: hidden; line-height: 1;
+               text-size-adjust: none; -webkit-text-size-adjust: none; forced-color-adjust: none;
+               transform-origin: 0 0; z-index: 2; }
+  .textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+  .textLayer span.markedContent { top: 0; height: 0; }
+  .textLayer ::selection { background: rgba(60, 58, 52, .22); }
+  .textLayer ::-moz-selection { background: rgba(60, 58, 52, .22); }
+  .textLayer br::selection { background: transparent; }
+  .textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: -1; cursor: default; user-select: none; }
+  .textLayer .endOfContent.active { top: 0; }
+  #mark-btn { position: absolute; z-index: 3; display: none; background: var(--ink); color: #fff; border: 0;
+              font-size: 12px; padding: 4px 10px; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+  #mark-btn.show { display: block; }
+
+  /* ---- overlays ---- */
+  #start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--bg); z-index: 20; }
+  #start .box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 28px 32px; max-width: 480px; text-align: center; }
+  #start h1 { font-size: 18px; margin: 0 0 8px; }
+  #start p { color: var(--muted); margin: 0 0 18px; }
+  #choose { background: var(--ink); color: #fff; padding: 9px 16px; border-radius: 8px; border: 0; }
+  #folder { display: none; }
+  #start.drag .box { border-color: var(--sel-strong); }
+
+  .modal-bg { position: fixed; inset: 0; background: rgba(30,30,28,.25); display: none; z-index: 15;
+              align-items: flex-start; justify-content: center; padding-top: 70px; }
+  .modal-bg.show { display: flex; }
+  .modal { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: 520px; max-width: calc(100vw - 40px);
+           box-shadow: 0 12px 40px rgba(0,0,0,.18); display: flex; flex-direction: column; max-height: calc(100vh - 120px); }
+  #picker-filter { margin: 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+  #picker-filter:focus { outline: 2px solid var(--sel); border-color: var(--sel-strong); }
+  #picker-list { overflow-y: auto; padding: 0 8px 8px; }
+  .pick { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; background: none;
+          padding: 7px 8px; border-radius: 6px; }
+  .pick:hover { background: var(--chip); }
+  .pick.cursor { background: var(--sel); }
+  .pick .mark { width: 14px; color: var(--sel-strong); font-weight: 700; }
+  .pick .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pick.is-done .nm { color: var(--muted); }
+  .pick .meta { color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .pick.current .nm { font-weight: 700; }
+  .picker-foot { border-top: 1px solid var(--line); padding: 8px 14px; color: var(--muted); font-size: 11px; display: flex; gap: 14px; }
+
+  #banner { grid-column: 1 / -1; grid-row: 2; display: none; align-items: center; gap: 10px; padding: 8px 14px;
+            background: #fff7d6; border-bottom: 1px solid #ecdca0; font-size: 12px; }
+  #banner.show { display: flex; }
+
+  #toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--ink); color: #fff;
+           padding: 8px 14px; border-radius: 8px; font-size: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.2);
+           opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 30; }
+  #toast.show { opacity: 1; }
+  #toast kbd { background: #3a3a37; border-color: #55554f; color: #fff; }
+
+  #help { position: fixed; right: 300px; bottom: 16px; background: var(--panel); border: 1px solid var(--line);
+          border-radius: 10px; padding: 12px 16px; box-shadow: 0 6px 24px rgba(0,0,0,.1); display: none; z-index: 12; }
+  #help.show { display: block; }
+  #help table td { padding: 2px 8px 2px 0; vertical-align: top; }
+</style>
+</head>
+<body>
+
+<div id="start">
+  <div class="box">
+    <h1>Application Viewer</h1>
+    <p>Choose the folder with the application PDFs and their <code>_outline.json</code> files.
+       Your checkmarks, notes and highlights are kept in <code>reviews.json</code> in that folder.
+       Nothing leaves your computer.</p>
+    <button id="choose">Choose folder</button>
+    <input id="folder" type="file" webkitdirectory directory multiple>
+    <p class="note" id="start-note" style="margin-top:14px"></p>
+  </div>
+</div>
+
+<!-- row 1: applicants -->
+<div id="appbar">
+  <button id="prev-app" class="icon" title="Previous applicant ( [ )">◀</button>
+  <button id="app-name" title="All applicants (g)"><span class="n">–</span><span class="caret">▼</span></button>
+  <button id="next-app" class="icon" title="Next applicant ( ] )">▶</button>
+  <span class="count" id="app-count"></span>
+  <label class="toggle" title="When on, [ and ] skip applicants marked done"><input type="checkbox" id="skip-done" checked> skip done</label>
+  <span class="spacer"></span>
+  <span id="save-status"></span>
+  <button id="save-btn" title="Download reviews.json">Save</button>
+  <button id="help-btn" class="icon" title="Keyboard shortcuts (?)">?</button>
+</div>
+<div id="banner"><span id="banner-text"></span><button id="banner-yes">Restore it</button><button id="banner-no">Ignore</button></div>
+
+<aside id="left">
+  <div id="bio"></div>
+  <h3>Sections</h3>
+  <div id="sections"></div>
+  <h3 style="margin-top:16px">Letter ratings</h3>
+  <div id="ratings"></div>
+  <details id="psg-panel">
+    <summary><h3>Key passages <span id="psg-count"></span></h3>
+      <div id="hl-state"></div></summary>
+    <div id="passages"></div>
+  </details>
+</aside>
+
+<div id="center">
+  <!-- row 2: within the application -->
+  <div id="toolbar">
+    <button id="left-btn" class="icon panel-btn" title="Show / hide left panel ( , )">◧</button>
+    <div class="grp">
+      <button id="prev-page" class="icon" title="Previous page (←)">◀</button>
+      <span class="count" id="page-count">–</span>
+      <button id="next-page" class="icon" title="Next page (→)">▶</button>
+    </div>
+    <span id="current-section"></span>
+    <span class="spacer"></span>
+    <div class="grp">
+      <input id="search" type="search" placeholder="Search this PDF" title="Search all pages (/ or Ctrl/Cmd+F); Enter for next">
+      <button id="search-prev" class="icon" title="Previous match (Shift+Enter)">↑</button>
+      <button id="search-next" class="icon" title="Next match (Enter)">↓</button>
+      <span class="count" id="search-count"></span>
+    </div>
+    <span class="sep"></span>
+    <div class="grp">
+      <button id="zoom-out" class="icon" title="Zoom out (−)">−</button>
+      <span class="count" id="zoom-label">100%</span>
+      <button id="zoom-in" class="icon" title="Zoom in (+)">+</button>
+      <button id="fit" title="Fit page / fit width (f, 0 resets)">Fit page</button>
+    </div>
+    <button id="right-btn" class="icon panel-btn" title="Show / hide review panel ( . )">◨</button>
+  </div>
+  <main id="main">
+    <div id="pagewrap">
+      <canvas id="canvas"></canvas>
+      <div id="hlwrap" class="layer">
+        <div id="hl" class="layer"></div>
+        <div id="uhl" class="layer"></div>
+        <div id="shl" class="layer"></div>
+      </div>
+      <div id="textlayer" class="textLayer"></div>
+      <button id="mark-btn" title="Highlight the selected text (m)">Highlight</button>
+    </div>
+  </main>
+</div>
+
+<section id="review">
+  <h3>Review</h3>
+  <label class="done-row" id="done-row"><input type="checkbox" id="done-box"> Done <span class="hint"><kbd>Shift</kbd>+<kbd>D</kbd></span></label>
+  <h3 style="margin-top:10px">Notes <span class="note" style="text-transform:none;letter-spacing:0;font-weight:400"><kbd>n</kbd> to type, <kbd>Esc</kbd> to leave</span></h3>
+  <textarea id="notes" placeholder="Notes about this applicant…"></textarea>
+  <h3 style="margin-top:10px">My highlights <span id="mine-count"></span></h3>
+  <p class="note" style="margin-top:-4px">Select text on the page, then click <b>Highlight</b> or press <kbd>m</kbd>. Scanned pages have no selectable text.</p>
+  <div id="mine" class="mine"></div>
+</section>
+
+<div id="picker-bg" class="modal-bg">
+  <div class="modal" role="dialog" aria-label="All applicants">
+    <input id="picker-filter" placeholder="Filter applicants…" autocomplete="off">
+    <div id="picker-list"></div>
+    <div class="picker-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span><span class="spacer"></span><span id="picker-sum"></span></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<div id="help">
+  <table>
+    <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>previous / next applicant (skips done ones if “skip done” is on)</td></tr>
+    <tr><td><kbd>g</kbd></td><td>list of all applicants</td></tr>
+    <tr><td><kbd>Shift</kbd>+<kbd>D</kbd></td><td>mark applicant done / not done</td></tr>
+    <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>previous / next page (<kbd>Home</kbd> <kbd>End</kbd> first / last)</td></tr>
+    <tr><td><kbd>b</kbd> <kbd>r</kbd> <kbd>c</kbd> <kbd>p</kbd></td><td>bio, research statement, CV, paper</td></tr>
+    <tr><td><kbd>t</kbd> <kbd>a</kbd> <kbd>s</kbd></td><td>transcripts, previous admission letter, test scores</td></tr>
+    <tr><td><kbd>1</kbd>–<kbd>9</kbd></td><td>letter 1–9</td></tr>
+    <tr><td><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></td><td>zoom in / out / fit page (also Ctrl/Cmd + scroll)</td></tr>
+    <tr><td><kbd>f</kbd></td><td>fit page / fit width</td></tr>
+    <tr><td><kbd>/</kbd></td><td>search this PDF (also Ctrl/Cmd+F)</td></tr>
+    <tr><td><kbd>n</kbd></td><td>type notes (<kbd>Esc</kbd> to leave)</td></tr>
+    <tr><td><kbd>m</kbd></td><td>highlight selected text</td></tr>
+    <tr><td><kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd></td><td>undo removing a highlight</td></tr>
+    <tr><td><kbd>h</kbd></td><td>show / hide key-passage highlights</td></tr>
+    <tr><td><kbd>,</kbd> <kbd>.</kbd></td><td>show / hide left / right panel</td></tr>
+    <tr><td><kbd>?</kbd></td><td>show / hide this</td></tr>
+  </table>
+</div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+const REVIEWS_FILE = "reviews.json";
+const REVIEWS_RE = /^reviews(\s*\(\d+\)|[-_ ]\d+)?\.json$/i;       // reviews.json, "reviews (1).json", ...
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const MOD = IS_MAC ? "Cmd" : "Ctrl";
+const RATING_ROWS = [
+  ["Academic performance", "Acad"], ["Intellectual potential", "Intel"],
+  ["Creativity and originality", "Creat"], ["Motivation for graduate study", "Motiv"],
+];
+const FIXED = [
+  { key: "b", labels: ["bio", "bio_continued"], title: "Bio" },
+  { key: "r", labels: ["research_statement"], title: "Research statement" },
+  { key: "c", labels: ["cv"], title: "CV" },
+  { key: "p", labels: ["paper"], title: "Paper" },
+  { key: "t", labels: ["transcript"], title: "Transcripts" },
+  { key: "a", labels: ["admission_letter"], title: "Previous admission letter" },
+  { key: "s", labels: ["test_scores"], title: "Test scores" },
+];
+const TITLES = Object.fromEntries(FIXED.flatMap((f) => f.labels.map((l) => [l, f.title])));
+const ZOOM_MIN = 0.25, ZOOM_MAX = 6;
+const PT_TO_PCT = 72 / 96;                                        // pdf.js scale 1.333 = "100%"
+
+const state = {
+  apps: [], appIdx: 0, pdf: null, page: 1, pageMemory: {},
+  renderTask: null, textTask: null, renderSeq: 0,
+  zoomMode: "page", zoom: 1,                                      // "page" | "width" | "custom"
+  showHl: false, flash: null, flashMine: null,
+  dirHandle: null, reviews: { version: 1, applicants: {} },
+  dirty: false, saveTimer: null, saving: false, backupOk: null, loadedFrom: null,
+  pageBase: null, cssScale: 1, undo: null,
+  search: { q: "", hits: [], idx: -1 },
+};
+const $ = (id) => document.getElementById(id);
+
+// small, best-effort browser storage (may be unavailable for local files in some browsers)
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
+};
+const prefs = Object.assign({ skipDone: true, left: true, right: true, zoomMode: "page" }, store.get("appviewer-prefs") || {});
+const savePrefs = () => store.set("appviewer-prefs", prefs);
+
+// ==========================================================================
+// Opening a folder
+// ==========================================================================
+const canWrite = "showDirectoryPicker" in window;
+$("start-note").textContent = canWrite
+  ? "Your browser will ask to let this page view and save files in the folder: allow it so reviews save automatically."
+  : "This browser can't save into the folder directly. Changes are backed up in the browser as you go; use Save to download reviews.json into the folder.";
+
+$("choose").onclick = async () => {
+  if (!canWrite) return $("folder").click();
+  try {
+    const dir = await window.showDirectoryPicker({ mode: "readwrite", id: "applications" });
+    state.dirHandle = dir;
+    loadFiles(await filesIn(dir));
+  } catch (e) {
+    if (e.name !== "AbortError") { console.error(e); alert("Could not open the folder: " + e.message); }
+  }
+};
+async function filesIn(dir, depth = 0) {
+  const out = [];
+  for await (const entry of dir.values()) {
+    if (entry.kind === "file") {
+      const f = await entry.getFile();
+      if (depth > 0 && REVIEWS_RE.test(f.name)) continue;          // only top-level reviews files
+      out.push(f);
+    } else if (depth < 2) out.push(...await filesIn(entry, depth + 1));
+  }
+  return out;
+}
+$("folder").addEventListener("change", (e) => loadFiles(e.target.files));
+const start = $("start");
+start.addEventListener("dragover", (e) => { e.preventDefault(); start.classList.add("drag"); });
+start.addEventListener("dragleave", () => start.classList.remove("drag"));
+start.addEventListener("drop", (e) => { e.preventDefault(); loadFiles(e.dataTransfer.files); });
+
+async function loadFiles(fileList) {
+  const files = Array.from(fileList);
+  const pdfs = files.filter((f) => /\.pdf$/i.test(f.name) && !/_(review|redacted)\.pdf$/i.test(f.name));
+  if (!pdfs.length) { alert("No PDFs found in that folder."); return; }
+
+  const key = (s) => s.normalize("NFC").toLowerCase().trim()
+    .replace(/\.(pdf|json)$/i, "").replace(/_(outline|highlights)$/, "").replace(/\s+/g, " ").trim();
+  const base = (p) => String(p || "").split(/[\\/]/).pop();
+
+  const jsonInfo = [], reviewFiles = [];
+  for (const f of files.filter((f) => /\.json$/i.test(f.name))) {
+    let data = null, error = null;
+    try { data = JSON.parse(await f.text()); } catch (e) { error = e.message; }
+    if (REVIEWS_RE.test(f.name)) { reviewFiles.push({ f, data, error }); continue; }
+    jsonInfo.push({ file: f, data, error, used: false });
+  }
+  // newest valid reviews file wins (a re-downloaded "reviews (2).json" counts too)
+  const valid = reviewFiles.filter((r) => r.data?.applicants)
+    .sort((a, b) => String(b.data.updated || "").localeCompare(String(a.data.updated || "")) || b.f.lastModified - a.f.lastModified);
+  if (valid.length) { state.reviews = valid[0].data; state.loadedFrom = valid[0].f.name; }
+  else if (reviewFiles.some((r) => r.error))
+    alert(`${reviewFiles[0].f.name} could not be read. Starting with empty reviews; it will be replaced on the next save.`);
+
+  const index = (list) => {
+    const m = new Map();
+    for (const j of list) m.set(key(j.file.name), j);
+    for (const j of list) if (j.data?.file) { const k = key(base(j.data.file)); if (!m.has(k)) m.set(k, j); }
+    return m;
+  };
+  const isHl = (j) => Array.isArray(j.data?.highlights) || /_highlights\.json$/i.test(j.file.name);
+  const byKey = index(jsonInfo.filter((j) => !isHl(j)));
+  const hlByKey = index(jsonInfo.filter(isHl));
+
+  pdfs.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  state.apps = pdfs.map((pdfFile) => {
+    const stem = pdfFile.name.replace(/\.pdf$/i, "");
+    const j = byKey.get(key(pdfFile.name)), h = hlByKey.get(key(pdfFile.name));
+    if (j) j.used = true;
+    if (h) h.used = true;
+    return { name: stem, pdfFile, outline: j?.data || null, jsonName: j?.file.name, jsonError: j?.error,
+             highlights: h?.data?.highlights || null, hlInfo: h?.data || null, hlError: h?.error };
+  });
+  state.unmatchedJson = jsonInfo.filter((j) => !j.used).map((j) => j.file.name);
+  state.backupKey = "appviewer-backup:" + hash(pdfs.map((f) => f.name).join("|"));
+  $("start").remove();
+  applyPrefs();
+  checkBackup();
+  setSaveStatus();
+  const first = state.apps.findIndex((a) => !review(a).done);
+  openApp(first >= 0 ? first : 0);
+}
+function hash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+
+// ==========================================================================
+// Reviews: done / notes / my highlights
+// ==========================================================================
+function displayName(app) { return app.outline?.bio?.name || app.name; }
+
+function buildBio(app) {
+  const box = $("bio");
+  const b = app.outline?.bio;
+  box.innerHTML = "";
+  if (!b) return;
+  const h = document.createElement("h3");
+  h.textContent = "Applicant";
+  const dl = document.createElement("dl");
+  const add = (label, fill) => {
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = label;
+    fill(dd);
+    dl.append(dt, dd);
+  };
+  const list = (dd, xs) => { if (xs?.length) dd.textContent = xs.join(", "); else { dd.textContent = "—"; dd.className = "empty"; } };
+  add("Area", (dd) => list(dd, b.areas));
+  add("Faculty", (dd) => list(dd, b.faculty));
+  add("Schools", (dd) => {
+    if (!b.schools?.length) { dd.textContent = "—"; dd.className = "empty"; return; }
+    b.schools.forEach((sc, i) => {
+      const line = document.createElement("div");
+      line.textContent = sc.name;
+      if (sc.from || sc.to) {
+        const y = document.createElement("span");
+        y.className = "yrs";
+        y.textContent = `  ${sc.from || "?"}–${sc.to || "?"}`;
+        line.appendChild(y);
+      }
+      dd.appendChild(line);
+    });
+  });
+  box.append(h, dl);
+}
+
+function review(app) {
+  const r = (state.reviews.applicants[app.pdfFile.name] ||= { done: false, notes: "", highlights: [] });
+  r.highlights ||= [];
+  return r;
+}
+function changed(app) {
+  if (app) review(app).updated = new Date().toISOString();
+  state.reviews.updated = new Date().toISOString();
+  state.dirty = true;
+  backup();
+  setSaveStatus();
+  if (state.dirHandle) { clearTimeout(state.saveTimer); state.saveTimer = setTimeout(save, 700); }
+}
+// safety net: every change is copied into browser storage, and offered back if it never reached the file
+function backup() {
+  state.backupOk = store.set(state.backupKey, { saved: new Date().toISOString(), reviews: state.reviews });
+}
+function checkBackup() {
+  const b = store.get(state.backupKey);
+  if (!b?.reviews?.applicants) return;
+  const fileTime = state.reviews.updated || "";
+  const same = JSON.stringify(b.reviews.applicants) === JSON.stringify(state.reviews.applicants);
+  if (same || String(b.reviews.updated || "") <= fileTime) return;
+  const when = new Date(b.saved).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  $("banner-text").textContent = `This browser has review work from ${when} that is newer than ` +
+    (state.loadedFrom ? `${state.loadedFrom} in the folder.` : "anything saved in the folder (no reviews.json found).");
+  $("banner").classList.add("show");
+  $("banner-yes").onclick = () => {
+    state.reviews = b.reviews;
+    $("banner").classList.remove("show");
+    changed(null);
+    openApp(state.appIdx);
+    toast("Restored your browser backup" + (state.dirHandle ? "" : ". Click Save to put it in the folder."));
+  };
+  $("banner-no").onclick = () => { $("banner").classList.remove("show"); backup(); };
+}
+async function save() {
+  clearTimeout(state.saveTimer);
+  const text = JSON.stringify(state.reviews, null, 2);
+  if (state.dirHandle) {
+    if (state.saving) { state.saveTimer = setTimeout(save, 300); return; }
+    state.saving = true;
+    try {
+      const fh = await state.dirHandle.getFileHandle(REVIEWS_FILE, { create: true });
+      const w = await fh.createWritable();
+      await w.write(text);
+      await w.close();
+      state.dirty = false; state.lastSaved = new Date(); state.saveError = null;
+    } catch (e) { console.error(e); state.saveError = e.message; }
+    finally { state.saving = false; setSaveStatus(); }
+  } else {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    a.download = REVIEWS_FILE;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    state.dirty = false; state.lastSaved = new Date();
+    setSaveStatus();
+    toast("Downloaded reviews.json. Keep it in the applications folder to load it next time");
+  }
+}
+function setSaveStatus() {
+  const el = $("save-status"), btn = $("save-btn");
+  const t = state.lastSaved?.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  el.className = ""; btn.className = "";
+  btn.textContent = state.dirHandle ? "Save" : "Save reviews.json";
+  if (state.saveError) {
+    el.textContent = "Couldn't save: " + state.saveError + (state.backupOk ? " (backed up in browser)" : "");
+    el.className = "dirty"; btn.className = "show";
+  } else if (state.dirty) {
+    if (state.dirHandle) el.textContent = "Saving…";
+    else {
+      el.textContent = state.backupOk ? "Not saved to file yet · backed up in this browser" : "Unsaved changes";
+      el.className = "dirty"; btn.className = "show";
+    }
+  } else if (t) {
+    el.textContent = state.dirHandle ? `Saved to ${REVIEWS_FILE} · ${t}` : `Downloaded ${REVIEWS_FILE} · ${t}`;
+  } else {
+    el.textContent = state.loadedFrom ? `Loaded ${state.loadedFrom}` : "";
+  }
+}
+$("save-btn").onclick = save;
+window.addEventListener("beforeunload", (e) => {
+  if (state.dirty || state.saving) { e.preventDefault(); e.returnValue = ""; }
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && state.dirty && state.dirHandle) save();
+});
+
+// done
+function setDone(v) {
+  const app = state.apps[state.appIdx];
+  review(app).done = v;
+  changed(app);
+  showReview(app);
+  updateAppNav();
+  toast(v ? "Marked done" : "Marked not done", "Shift+D to undo");
+}
+$("done-box").addEventListener("change", (e) => { setDone(e.target.checked); e.target.blur(); });
+$("notes").addEventListener("input", (e) => {
+  const app = state.apps[state.appIdx];
+  review(app).notes = e.target.value;
+  changed(app);
+});
+function showReview(app) {
+  const r = review(app);
+  $("done-box").checked = !!r.done;
+  $("done-row").classList.toggle("checked", !!r.done);
+  $("app-name").classList.toggle("done", !!r.done);
+  if (document.activeElement !== $("notes")) $("notes").value = r.notes || "";
+  buildMine(app);
+}
+
+// my highlights
+function buildMine(app) {
+  const box = $("mine");
+  const hs = review(app).highlights;
+  hs.sort((a, b) => a.page - b.page || a.rects[0][1] - b.rects[0][1]);
+  $("mine-count").textContent = hs.length ? `(${hs.length})` : "";
+  box.innerHTML = hs.length ? "" : `<p class="note">None yet.</p>`;
+  hs.forEach((h, i) => {
+    const b = document.createElement("button");
+    b.className = "psg";
+    b.innerHTML = `<span class="pg">p${h.page}</span><span class="txt"></span><span class="del" title="Remove highlight">×</span>`;
+    b.querySelector(".txt").textContent = h.text;
+    b.title = h.text;
+    b.onclick = (e) => {
+      if (e.target.classList.contains("del")) return removeMine(app, i);
+      state.flashMine = h;
+      goTo(h.page);
+    };
+    h.el = b;
+    box.appendChild(b);
+  });
+}
+function removeMine(app, i) {
+  const hs = review(app).highlights;
+  const [gone] = hs.splice(i, 1);
+  state.undo = { app, h: gone };
+  changed(app); buildMine(app); drawHighlights();
+  toast("Highlight removed", `${MOD}+Z to undo`);
+}
+function undoRemove() {
+  const u = state.undo;
+  if (!u) return;
+  state.undo = null;
+  review(u.app).highlights.push(u.h);
+  changed(u.app);
+  if (u.app === state.apps[state.appIdx]) { buildMine(u.app); drawHighlights(); }
+  toast("Highlight restored");
+}
+
+function selectionInPage() {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+  const r = sel.getRangeAt(0);
+  if (!$("textlayer").contains(r.commonAncestorContainer)) return null;
+  const text = sel.toString().replace(/\s+/g, " ").trim();
+  return text ? { sel, range: r, text } : null;
+}
+function addHighlightFromSelection() {
+  const s = selectionInPage();
+  if (!s || !state.pageBase) return;
+  const wrap = $("pagewrap").getBoundingClientRect();
+  const k = state.cssScale;
+  const lines = [];
+  for (const cr of s.range.getClientRects()) {
+    if (cr.width < 1 || cr.height < 1) continue;
+    const r = [(cr.left - wrap.left) / k, (cr.top - wrap.top) / k, (cr.right - wrap.left) / k, (cr.bottom - wrap.top) / k];
+    const L = lines.find((l) => Math.abs(l[1] - r[1]) < 3 && Math.abs(l[3] - r[3]) < 3);
+    if (L) { L[0] = Math.min(L[0], r[0]); L[2] = Math.max(L[2], r[2]); } else lines.push(r);
+  }
+  if (!lines.length) return;
+  const app = state.apps[state.appIdx];
+  review(app).highlights.push({
+    page: state.page, text: s.text,
+    rects: lines.map((l) => l.map((v) => Math.round(v * 10) / 10)),
+    page_size: state.pageBase.map((v) => Math.round(v * 10) / 10),
+    created: new Date().toISOString(),
+  });
+  s.sel.removeAllRanges();
+  $("mark-btn").classList.remove("show");
+  changed(app); buildMine(app); drawHighlights();
+}
+$("mark-btn").addEventListener("mousedown", (e) => e.preventDefault());
+$("mark-btn").onclick = addHighlightFromSelection;
+document.addEventListener("selectionchange", () => {
+  const s = selectionInPage(), btn = $("mark-btn");
+  if (!s) { btn.classList.remove("show"); return; }
+  const rects = s.range.getClientRects(), last = rects[rects.length - 1];
+  if (!last) return;
+  const wrap = $("pagewrap").getBoundingClientRect();
+  btn.style.left = Math.min(last.right - wrap.left + 4, wrap.width - 90) + "px";
+  btn.style.top = (last.bottom - wrap.top + 4) + "px";
+  btn.classList.add("show");
+});
+$("textlayer").addEventListener("mousedown", () => $("textlayer").querySelector(".endOfContent")?.classList.add("active"));
+document.addEventListener("mouseup", () => $("textlayer").querySelector(".endOfContent")?.classList.remove("active"));
+
+// ==========================================================================
+// Applicants: nav bar + picker
+// ==========================================================================
+function stepIdx(dir) {
+  const skip = $("skip-done").checked;
+  for (let i = state.appIdx + dir; i >= 0 && i < state.apps.length; i += dir)
+    if (!skip || !review(state.apps[i]).done) return i;
+  return -1;
+}
+function updateAppNav() {
+  const done = state.apps.filter((a) => review(a).done).length;
+  $("app-count").textContent = `${state.appIdx + 1} of ${state.apps.length}` + (done ? ` · ${done} done` : "");
+  const skip = $("skip-done").checked;
+  for (const [id, dir] of [["prev-app", -1], ["next-app", 1]]) {
+    const none = stepIdx(dir) < 0;
+    $(id).disabled = none;
+    $(id).title = none
+      ? (skip && state.apps.some((a, i) => (dir < 0 ? i < state.appIdx : i > state.appIdx))
+          ? `No ${dir < 0 ? "earlier" : "later"} applicants left to review (done ones are skipped)`
+          : `No ${dir < 0 ? "earlier" : "later"} applicants`)
+      : (dir < 0 ? "Previous applicant ( [ )" : "Next applicant ( ] )");
+  }
+}
+function stepApp(dir) {
+  const i = stepIdx(dir);
+  if (i >= 0) return openApp(i);
+  toast($("prev-app").disabled && $("next-app").disabled && $("skip-done").checked
+    ? "Every other applicant is done. Untick “skip done” to page through them"
+    : $(dir < 0 ? "prev-app" : "next-app").title);
+}
+$("skip-done").addEventListener("change", (e) => { prefs.skipDone = e.target.checked; savePrefs(); updateAppNav(); e.target.blur(); });
+
+async function openApp(idx) {
+  if (idx < 0 || idx >= state.apps.length) return;
+  if (state.pdf) state.pageMemory[state.appIdx] = state.page;
+  if (document.activeElement === $("notes")) $("notes").blur();
+  if (state.apps[state.appIdx] && state.appIdx !== idx) delete state.apps[state.appIdx].textIndex;  // search text: current applicant only
+  state.appIdx = idx;
+  const app = state.apps[idx];
+  $("app-name").querySelector(".n").textContent = displayName(app);
+  $("app-name").title = `${app.pdfFile.name}: all applicants (g)`;
+  buildBio(app);
+  updateAppNav();
+  showReview(app);
+
+  const seq = ++state.renderSeq;
+  if (state.pdf) state.pdf.destroy();
+  state.pdf = null;
+  const pdf = await pdfjsLib.getDocument({ data: await app.pdfFile.arrayBuffer() }).promise;
+  if (seq !== state.renderSeq) { pdf.destroy(); return; }               // user moved on meanwhile
+  state.pdf = pdf;
+  buildSidebar(app);
+  buildPassages(app);
+  if (state.search.q) runSearch(state.search.q, false);
+  else clearSearchHits();
+  goTo(state.pageMemory[idx] || 1);
+}
+
+const picker = { open: false, cursor: 0, rows: [] };
+function openPicker() {
+  picker.open = true;
+  $("picker-bg").classList.add("show");
+  $("picker-filter").value = "";
+  renderPicker();
+  $("picker-filter").focus();
+}
+function closePicker() { picker.open = false; $("picker-bg").classList.remove("show"); $("picker-filter").blur(); }
+function renderPicker() {
+  const q = $("picker-filter").value.trim().toLowerCase();
+  picker.rows = state.apps.map((a, i) => i)
+    .filter((i) => !q || (displayName(state.apps[i]) + " " + state.apps[i].name).toLowerCase().includes(q));
+  picker.cursor = Math.max(0, picker.rows.indexOf(state.appIdx));
+  const list = $("picker-list");
+  list.innerHTML = "";
+  for (const i of picker.rows) {
+    const a = state.apps[i], r = review(a);
+    const b = document.createElement("button");
+    b.className = "pick" + (r.done ? " is-done" : "") + (i === state.appIdx ? " current" : "");
+    const meta = [r.notes?.trim() ? "notes" : "", r.highlights.length ? `${r.highlights.length} highlight${r.highlights.length > 1 ? "s" : ""}` : ""]
+      .filter(Boolean).join(" · ");
+    b.innerHTML = `<span class="mark">${r.done ? "✓" : ""}</span><span class="nm"></span><span class="meta"></span>`;
+    const nm = b.querySelector(".nm");
+    nm.textContent = displayName(a);
+    if (displayName(a) !== a.name) {
+      const f = document.createElement("span");
+      f.className = "file";
+      f.textContent = a.name;
+      nm.appendChild(f);
+    }
+    b.querySelector(".meta").textContent = meta;
+    b.onclick = () => { closePicker(); openApp(i); };
+    list.appendChild(b);
+  }
+  if (!picker.rows.length) list.innerHTML = `<p class="note" style="padding:6px">No applicants match.</p>`;
+  const done = state.apps.filter((a) => review(a).done).length;
+  $("picker-sum").textContent = `${done} of ${state.apps.length} done`;
+  moveCursor(0);
+}
+function moveCursor(d) {
+  const els = $("picker-list").querySelectorAll(".pick");
+  if (!els.length) return;
+  picker.cursor = Math.min(Math.max(0, picker.cursor + d), els.length - 1);
+  els.forEach((el, k) => el.classList.toggle("cursor", k === picker.cursor));
+  els[picker.cursor].scrollIntoView({ block: "nearest" });
+}
+$("app-name").onclick = openPicker;
+$("picker-filter").addEventListener("input", () => { renderPicker(); picker.cursor = 0; moveCursor(0); });
+$("picker-bg").addEventListener("mousedown", (e) => { if (e.target === $("picker-bg")) closePicker(); });
+$("picker-filter").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") { moveCursor(1); e.preventDefault(); }
+  else if (e.key === "ArrowUp") { moveCursor(-1); e.preventDefault(); }
+  else if (e.key === "Enter") { const i = picker.rows[picker.cursor]; if (i != null) { closePicker(); openApp(i); } e.preventDefault(); }
+  else if (e.key === "Escape") { closePicker(); e.preventDefault(); }
+});
+
+// ==========================================================================
+// Sidebar: sections, ratings, key passages
+// ==========================================================================
+function sidebarEntries(app) {
+  const o = app.outline;
+  if (!o) return [];
+  const out = FIXED.map((f) => {
+    const ss = (o.sections || []).filter((x) => f.labels.includes(x.label));
+    return ss.length ? { ...f, start: Math.min(...ss.map((x) => x.start)), end: Math.max(...ss.map((x) => x.end)) } : { ...f };
+  });
+  (o.letters || []).forEach((l, i) => {
+    if (i > 8) return;
+    out.push({ key: String(i + 1), title: l.writer || `Letter ${i + 1}`, start: l.letter_pages?.[0], end: l.letter_pages?.[1] });
+  });
+  return out;
+}
+function buildSidebar(app) {
+  const entries = sidebarEntries(app);
+  app.entries = entries;
+  const box = $("sections");
+  box.innerHTML = "";
+  if (!app.outline) {
+    const p = document.createElement("p");
+    p.className = "note";
+    if (app.jsonError) p.textContent = `Found ${app.jsonName} but it could not be read: ${app.jsonError}`;
+    else p.textContent = `No outline for "${app.pdfFile.name}". Expected "${app.name}_outline.json".` +
+      (state.unmatchedJson.length ? ` Unmatched JSON files in the folder: ${state.unmatchedJson.join(", ")}.` : "");
+    box.appendChild(p);
+  }
+  for (const e of entries) {
+    const b = document.createElement("button");
+    b.className = "sec" + (e.start ? "" : " missing");
+    b.innerHTML = `<span class="key">${e.key}</span><span class="title"></span>` +
+      `<span class="pages">${e.start ? (e.start === e.end ? "p" + e.start : `p${e.start}–${e.end}`) : "none"}</span>`;
+    b.querySelector(".title").textContent = e.title;
+    b.querySelector(".title").title = e.title;
+    b.onclick = () => e.start && goTo(e.start);
+    e.el = b;
+    box.appendChild(b);
+  }
+  const letters = app.outline?.letters || [];
+  const rbox = $("ratings");
+  if (!letters.length) { rbox.innerHTML = `<p class="note">No letters found.</p>`; return; }
+  const t = document.createElement("table");
+  t.className = "ratings";
+  t.innerHTML = "<tr><th>Writer</th>" + RATING_ROWS.map(([full, s]) => `<th title="${full}">${s}</th>`).join("") + "</tr>";
+  letters.forEach((l, i) => {
+    const tr = document.createElement("tr");
+    const w = document.createElement("td");
+    w.className = "writer";
+    w.textContent = `${i + 1}. ${l.writer || "?"}`;
+    w.title = (l.writer || "?") + (l.letter_pages ? "" : " (no letter pages)");
+    tr.appendChild(w);
+    for (const [full] of RATING_ROWS) {
+      const v = l.ratings?.[full];
+      const td = document.createElement("td");
+      td.title = `${full}: ${v || "not marked"}`;
+      if (v) {
+        const short = v.replace(/^Top\s*/i, "").replace(/^Bottom\s*50%/i, "B50");
+        const cls = /2%/.test(short) ? "r2" : /^5%/.test(short) ? "r5" : /^10%/.test(short) ? "r10" : "rlow";
+        td.innerHTML = `<span class="${cls}">${short}</span>`;
+      } else td.textContent = "–";
+      tr.appendChild(td);
+    }
+    t.appendChild(tr);
+  });
+  rbox.innerHTML = "";
+  rbox.appendChild(t);
+}
+function buildPassages(app) {
+  const box = $("passages");
+  box.innerHTML = "";
+  const hs = app.highlights;
+  if (!hs) {
+    box.innerHTML = `<p class="note">${app.hlError ? "Highlights file could not be read: " + app.hlError
+      : "No key passages for this applicant."}</p>`;
+    $("psg-count").textContent = "";
+    updateHlState();
+    return;
+  }
+  hs.sort((a, b) => a.page - b.page || a.rects[0][1] - b.rects[0][1]);
+  $("psg-count").textContent = `(${hs.length})`;
+  if (!hs.length) box.innerHTML = `<p class="note">No passages passed the threshold.</p>`;
+  let group = null;
+  hs.forEach((h) => {
+    if (h.section_title !== group) {
+      group = h.section_title;
+      const g = document.createElement("div");
+      g.className = "psg-group";
+      g.textContent = group;
+      box.appendChild(g);
+    }
+    const b = document.createElement("button");
+    b.className = "psg";
+    b.innerHTML = `<span class="pg">p${h.page}</span><span class="txt"></span>`;
+    b.querySelector(".txt").textContent = h.text;
+    b.title = h.text;
+    b.onclick = () => { state.flash = h; if (!state.showHl) { state.showHl = true; updateHlState(); } goTo(h.page); };
+    h.el = b;
+    box.appendChild(b);
+  });
+  const skipped = app.hlInfo?.skipped_no_text || [];
+  const note = document.createElement("p");
+  note.className = "note";
+  note.textContent = "Picked automatically: a reading aid, not a score." +
+    (skipped.length ? ` Scanned, not searched: ${skipped.join(", ")}.` : "");
+  box.appendChild(note);
+  updateHlState();
+}
+function updateHlState() {
+  $("hl-state").textContent = state.apps[state.appIdx]?.highlights
+    ? (state.showHl ? "shown on page: press h to hide" : "hidden: press h to show on page") : "";
+  $("hl").classList.toggle("hidden", !state.showHl);
+}
+
+// ==========================================================================
+// Search across the PDF
+// ==========================================================================
+async function pageTextIndex(app) {
+  if (app.textIndex) return app.textIndex;
+  const pdf = state.pdf, out = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const vp = page.getViewport({ scale: 1 });
+    const tc = await page.getTextContent();
+    let s = "";
+    const map = [];                                   // per char of s: [itemIndex, charIndex] or null
+    const items = tc.items.filter((it) => typeof it.str === "string");
+    items.forEach((it, ii) => {
+      for (let ci = 0; ci < it.str.length; ci++) {
+        const c = it.str[ci];
+        if (/\s/.test(c)) { if (s && s[s.length - 1] !== " ") { s += " "; map.push(null); } continue; }
+        s += c.toLowerCase(); map.push([ii, ci]);
+      }
+      if (s && s[s.length - 1] !== " ") { s += " "; map.push(null); }
+    });
+    out.push({ s, map, items, vt: vp.transform });
+  }
+  app.textIndex = out;
+  return out;
+}
+function itemRect(it, vt, f0, f1) {
+  const tx = pdfjsLib.Util.transform(vt, it.transform);
+  const h = Math.hypot(tx[2], tx[3]), x = tx[4], y = tx[5];
+  const n = Math.max(it.str.length, 1);
+  return [x + it.width * (f0 / n), y - h * 0.85, x + it.width * (f1 / n), y + h * 0.2];
+}
+async function runSearch(q, jump = true) {
+  const app = state.apps[state.appIdx];
+  state.search.q = q;
+  const nq = q.toLowerCase().replace(/\s+/g, " ").trim();
+  if (!nq || !state.pdf) { clearSearchHits(); return; }
+  const idx = await pageTextIndex(app);
+  if (app !== state.apps[state.appIdx]) return;
+  const hits = [];
+  idx.forEach((pg, pi) => {
+    let from = 0, at;
+    while ((at = pg.s.indexOf(nq, from)) >= 0) {
+      const spans = new Map();                        // item -> [minChar, maxChar]
+      for (let k = at; k < at + nq.length; k++) {
+        const m = pg.map[k];
+        if (!m) continue;
+        const cur = spans.get(m[0]);
+        spans.set(m[0], cur ? [Math.min(cur[0], m[1]), Math.max(cur[1], m[1])] : [m[1], m[1]]);
+      }
+      const rects = [...spans].map(([ii, [a, b]]) => itemRect(pg.items[ii], pg.vt, a, b + 1));
+      hits.push({ page: pi + 1, rects });
+      from = at + 1;
+    }
+  });
+  state.search.hits = hits;
+  state.search.idx = -1;
+  if (jump && hits.length) {
+    let i = hits.findIndex((h) => h.page >= state.page);
+    stepSearch(0, i < 0 ? 0 : i);
+  } else { updateSearchCount(); drawHighlights(); }
+}
+function stepSearch(dir, absolute) {
+  const s = state.search;
+  if (!s.hits.length) return;
+  s.idx = absolute != null ? absolute : (s.idx + dir + s.hits.length) % s.hits.length;
+  if (s.idx < 0) s.idx = 0;
+  updateSearchCount();
+  state.flashHit = true;
+  if (s.hits[s.idx].page !== state.page) goTo(s.hits[s.idx].page); else drawHighlights(true);
+}
+function updateSearchCount() {
+  const s = state.search;
+  $("search-count").textContent = !s.q.trim() ? "" : !s.hits.length ? "no matches"
+    : s.idx >= 0 ? `${s.idx + 1} of ${s.hits.length}` : `${s.hits.length} found`;
+}
+function clearSearchHits() { state.search.hits = []; state.search.idx = -1; updateSearchCount(); drawHighlights(); }
+let searchTimer;
+$("search").addEventListener("input", (e) => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => runSearch(e.target.value), 250);
+});
+$("search").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    clearTimeout(searchTimer);
+    const q = e.target.value;
+    if (q !== state.search.q || state.search.idx < 0) runSearch(q).then(() => e.shiftKey && stepSearch(-1));
+    else stepSearch(e.shiftKey ? -1 : 1);
+    e.preventDefault();
+  } else if (e.key === "Escape") { e.target.blur(); e.preventDefault(); }
+});
+$("search-next").onclick = () => stepSearch(1);
+$("search-prev").onclick = () => stepSearch(-1);
+
+// ==========================================================================
+// Pages, zoom, drawing
+// ==========================================================================
+function goTo(n) {
+  if (!state.pdf) return;
+  state.page = Math.min(Math.max(1, n), state.pdf.numPages);
+  $("page-count").textContent = `${state.page} / ${state.pdf.numPages}`;
+  $("prev-page").disabled = state.page === 1;
+  $("next-page").disabled = state.page === state.pdf.numPages;
+  $("mark-btn").classList.remove("show");
+  highlightSection();
+  render({ resetScroll: true });
+}
+function sectionName(p) {
+  const o = state.apps[state.appIdx].outline;
+  if (!o) return "";
+  const l = (o.letters || []).findIndex((x) => x.letter_pages && p >= x.letter_pages[0] && p <= x.letter_pages[1]);
+  if (l >= 0) return `Letter ${l + 1}: ${o.letters[l].writer || "?"}`;
+  const s = (o.sections || []).find((x) => p >= x.start && p <= x.end);
+  if (!s) return "";
+  if (TITLES[s.label]) return TITLES[s.label];
+  return s.label.replace(/^letter_(\d+)_form$/, "Letter $1 form").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+}
+function highlightSection() {
+  const app = state.apps[state.appIdx];
+  for (const e of app.entries || []) e.el?.classList.toggle("active", !!e.start && state.page >= e.start && state.page <= e.end);
+  $("current-section").textContent = sectionName(state.page);
+}
+
+function fitScale(base) {
+  const main = $("main");
+  const availW = main.clientWidth - 32, availH = main.clientHeight - 32;
+  return state.zoomMode === "width" ? availW / base.width
+       : state.zoomMode === "page" ? Math.min(availW / base.width, availH / base.height)
+       : state.zoom;
+}
+function updateZoomLabel() {
+  $("zoom-label").textContent = Math.round(state.cssScale * PT_TO_PCT * 100) + "%";
+  $("fit").textContent = state.zoomMode === "width" ? "Fit width" : "Fit page";
+  $("fit").style.fontWeight = state.zoomMode === "custom" ? "400" : "600";
+}
+function setZoom(scale, anchor) {
+  const old = state.cssScale;
+  state.zoomMode = "custom";
+  state.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, scale));
+  render({ anchor, oldScale: old });
+}
+function zoomBy(f, anchor) { setZoom(state.cssScale * f, anchor); }
+function setFit(mode) { state.zoomMode = mode; prefs.zoomMode = mode; savePrefs(); render({ resetScroll: true }); }
+
+function drawBoxes(layer, list, cls, flashItem) {
+  let flashEl = null;
+  for (const h of list) {
+    h.el?.classList.toggle("active", h.page === state.page);
+    if (h.page !== state.page) continue;
+    const pw = (h.page_size || state.pageBase)[0];
+    const k = state.cssScale * (state.pageBase[0] / pw);
+    for (const [x0, y0, x1, y1] of h.rects) {
+      const d = document.createElement("div");
+      d.className = "hlbox " + cls;
+      Object.assign(d.style, { left: (x0 - 1) * k + "px", top: (y0 - 1) * k + "px",
+                               width: (x1 - x0 + 2) * k + "px", height: (y1 - y0 + 2) * k + "px" });
+      if (h === flashItem) { d.classList.add("flash"); flashEl ||= d; }
+      layer.appendChild(d);
+    }
+  }
+  return flashEl;
+}
+function drawHighlights(scrollToHit) {
+  if (!state.pageBase || !state.apps.length) return null;
+  const app = state.apps[state.appIdx];
+  $("hl").innerHTML = ""; $("uhl").innerHTML = ""; $("shl").innerHTML = "";
+  const a = drawBoxes($("hl"), app.highlights || [], "", state.flash);
+  const b = drawBoxes($("uhl"), review(app).highlights, "mine", state.flashMine);
+  const s = state.search;
+  const cur = s.hits[s.idx];
+  drawBoxes($("shl"), s.hits.filter((h) => h !== cur), "hit", null);
+  const c = cur ? drawBoxes($("shl"), [cur], "hit cur", state.flashHit ? cur : null) : null;
+  state.flash = state.flashMine = null; state.flashHit = false;
+  const target = a || b || c;
+  if (target && (scrollToHit || target)) target.scrollIntoView({ block: "center", inline: "nearest" });
+  return target;
+}
+
+let renderGen = 0;
+async function render(opts = {}) {
+  if (!state.pdf) return;
+  const gen = ++renderGen;
+  const pageNo = state.page, pdf = state.pdf;
+  const page = await pdf.getPage(pageNo);
+  if (gen !== renderGen || pageNo !== state.page || pdf !== state.pdf) return;
+  const main = $("main");
+  const base = page.getViewport({ scale: 1 });
+  const scale = fitScale(base);
+  let dpr = window.devicePixelRatio || 1;
+  const maxPx = 16e6;                                              // keep canvases within browser limits
+  if (base.width * base.height * (scale * dpr) ** 2 > maxPx) dpr = Math.sqrt(maxPx / (base.width * base.height)) / scale;
+  const vp = page.getViewport({ scale: scale * dpr });
+  const cssVp = page.getViewport({ scale });
+
+  // where to keep the view after a zoom: the point under the cursor (or the centre)
+  let keep = null;
+  if (opts.oldScale) {
+    const wr = $("pagewrap").getBoundingClientRect(), mr = main.getBoundingClientRect();
+    const ax = opts.anchor ? opts.anchor.x : mr.left + mr.width / 2;
+    const ay = opts.anchor ? opts.anchor.y : mr.top + mr.height / 2;
+    keep = { px: (ax - wr.left) / opts.oldScale, py: (ay - wr.top) / opts.oldScale, ax: ax - mr.left, ay: ay - mr.top };
+  }
+
+  const canvas = $("canvas");
+  canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
+  canvas.style.width = cssVp.width + "px"; canvas.style.height = cssVp.height + "px";
+  $("pagewrap").style.width = cssVp.width + "px";
+  $("pagewrap").style.transform = "";
+  state.pageBase = [base.width, base.height];
+  state.cssScale = scale;
+  updateZoomLabel();
+
+  if (state.renderTask) state.renderTask.cancel();
+  state.renderTask = page.render({ canvasContext: canvas.getContext("2d"), viewport: vp });
+  const tl = $("textlayer");
+  if (state.textTask) state.textTask.cancel();
+  tl.innerHTML = "";
+  tl.style.setProperty("--scale-factor", scale);
+  state.textTask = pdfjsLib.renderTextLayer({ textContentSource: page.streamTextContent(), container: tl, viewport: cssVp, textDivs: [] });
+
+  if (keep) {
+    const wr = $("pagewrap").getBoundingClientRect(), mr = main.getBoundingClientRect();
+    main.scrollLeft += (wr.left - mr.left) + keep.px * scale - keep.ax;
+    main.scrollTop += (wr.top - mr.top) + keep.py * scale - keep.ay;
+  } else if (opts.resetScroll) { main.scrollTop = 0; main.scrollLeft = 0; }
+
+  drawHighlights();
+  try { await state.renderTask.promise; } catch (e) { if (e.name !== "RenderingCancelledException") console.error(e); }
+  try { await state.textTask.promise; } catch (e) { /* cancelled */ }
+  if (gen !== renderGen) return;
+  const eoc = document.createElement("div");
+  eoc.className = "endOfContent";
+  tl.appendChild(eoc);
+}
+
+// zoom gestures: Ctrl/Cmd + scroll (and trackpad pinch in Chrome/Firefox), Safari pinch
+let wheelTimer = null, pendingScale = null, wheelAnchor = null;
+function previewZoom(target, anchor) {
+  pendingScale = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, target));
+  wheelAnchor = anchor;
+  const f = pendingScale / state.cssScale;
+  const wr = $("pagewrap").getBoundingClientRect();
+  const ox = (anchor.x - wr.left), oy = (anchor.y - wr.top);
+  $("pagewrap").style.transformOrigin = `${ox}px ${oy}px`;
+  $("pagewrap").style.transform = `scale(${f})`;
+  $("zoom-label").textContent = Math.round(pendingScale * PT_TO_PCT * 100) + "%";
+  clearTimeout(wheelTimer);
+  wheelTimer = setTimeout(() => {
+    $("pagewrap").style.transform = ""; $("pagewrap").style.transformOrigin = "0 0";
+    setZoom(pendingScale, wheelAnchor); pendingScale = null;
+  }, 140);
+}
+$("main").addEventListener("wheel", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || !state.pdf) return;
+  e.preventDefault();
+  const cur = pendingScale ?? state.cssScale;
+  previewZoom(cur * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025)), { x: e.clientX, y: e.clientY });
+}, { passive: false });
+let gestureStart = null;
+$("main").addEventListener("gesturestart", (e) => { e.preventDefault(); gestureStart = state.cssScale; });
+$("main").addEventListener("gesturechange", (e) => {
+  e.preventDefault();
+  if (gestureStart) previewZoom(gestureStart * e.scale, { x: e.clientX, y: e.clientY });
+});
+$("main").addEventListener("gestureend", (e) => { e.preventDefault(); gestureStart = null; });
+
+// ==========================================================================
+// Panels, toast, controls
+// ==========================================================================
+function applyPrefs() {
+  $("skip-done").checked = prefs.skipDone;
+  document.body.classList.toggle("no-left", !prefs.left);
+  document.body.classList.toggle("no-right", !prefs.right);
+  $("left-btn").classList.toggle("off", !prefs.left);
+  $("right-btn").classList.toggle("off", !prefs.right);
+  state.zoomMode = prefs.zoomMode === "width" ? "width" : "page";
+}
+function togglePanel(which) {
+  prefs[which] = !prefs[which];
+  savePrefs();
+  applyPrefs();
+  if (which === "right" && !prefs.right && document.activeElement === $("notes")) $("notes").blur();
+  render();
+}
+let toastTimer;
+function toast(msg, hint) {
+  const t = $("toast");
+  t.textContent = msg;
+  if (hint) { const k = document.createElement("span"); k.style.opacity = ".7"; k.textContent = "  ·  " + hint; t.appendChild(k); }
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+$("prev-page").onclick = () => goTo(state.page - 1);
+$("next-page").onclick = () => goTo(state.page + 1);
+$("prev-app").onclick = () => stepApp(-1);
+$("next-app").onclick = () => stepApp(1);
+$("zoom-in").onclick = () => zoomBy(1.2);
+$("zoom-out").onclick = () => zoomBy(1 / 1.2);
+$("fit").onclick = () => setFit(state.zoomMode === "page" ? "width" : "page");
+$("left-btn").onclick = () => togglePanel("left");
+$("right-btn").onclick = () => togglePanel("right");
+$("help-btn").onclick = () => $("help").classList.toggle("show");
+let resizeTimer;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => state.pdf && render(), 120); });
+
+document.addEventListener("keydown", (e) => {
+  if (!state.apps.length || picker.open) return;
+  const typing = e.target.matches("textarea, input[type=text], input[type=search], input:not([type])");
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (k === "f") { $("search").focus(); $("search").select(); e.preventDefault(); }
+    else if (k === "z" && !e.shiftKey && !typing && state.undo) { undoRemove(); e.preventDefault(); }
+    return;
+  }
+  if (typing) { if (e.key === "Escape") e.target.blur(); return; }
+  if (e.altKey) return;
+  const k = e.key;
+  if (k === "ArrowRight" || k === "PageDown") goTo(state.page + 1);
+  else if (k === "ArrowLeft" || k === "PageUp") goTo(state.page - 1);
+  else if (k === "]") stepApp(1);
+  else if (k === "[") stepApp(-1);
+  else if (k === "g") openPicker();
+  else if (k === "Home") goTo(1);
+  else if (k === "End") goTo(state.pdf?.numPages || 1);
+  else if (k === "D") setDone(!review(state.apps[state.appIdx]).done);
+  else if (k === "+" || k === "=") zoomBy(1.2);
+  else if (k === "-" || k === "_") zoomBy(1 / 1.2);
+  else if (k === "0") setFit("page");
+  else if (k === "f") setFit(state.zoomMode === "page" ? "width" : "page");
+  else if (k === "/") { $("search").focus(); $("search").select(); }
+  else if (k === "?") $("help").classList.toggle("show");
+  else if (k === "h") { state.showHl = !state.showHl; updateHlState(); }
+  else if (k === "n") { if (!prefs.right) togglePanel("right"); $("notes").focus(); }
+  else if (k === "m") addHighlightFromSelection();
+  else if (k === ",") togglePanel("left");
+  else if (k === ".") togglePanel("right");
+  else if (k === "Escape") { $("help").classList.remove("show"); return; }
+  else {
+    if (e.shiftKey) return;
+    const entry = (state.apps[state.appIdx].entries || []).find((x) => x.key === k);
+    if (!entry) return;
+    if (entry.start) goTo(entry.start);
+  }
+  e.preventDefault();
+});
+</script>
+</body>
+</html>

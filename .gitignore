@@ -1,0 +1,32 @@
+# ------------------------------------------------------------------
+# Applicant data: never commit any of this.
+# Keep application files in a separate folder outside this repository.
+# ------------------------------------------------------------------
+
+# application PDFs (and any PDF output)
+*.pdf
+*.PDF
+
+# outlines (contain names, schools, faculty), key-passage files (quote
+# letters), reviewer notes (reviews.json, "reviews (1).json", ...)
+*.json
+
+# text dumps from --dump, CSV exports or reports
+*.txt
+*.csv
+*.tsv
+*.xlsx
+
+# ------------------------------------------------------------------
+# Tooling
+# ------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
